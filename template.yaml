@@ -1,0 +1,186 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: StudyFlow MVP
+Parameters:
+  WebOrigin:
+    Type: String
+    Default: http://localhost:5173
+  CognitoDomainPrefix:
+    Type: String
+    Description: Unique Cognito domain prefix in this AWS Region
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub '${AWS::StackName}-users'
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, profile, email]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs:
+        - !Sub '${WebOrigin}/'
+      LogoutURLs:
+        - !Sub '${WebOrigin}/'
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Ref CognitoDomainPrefix
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: [!Ref WebOrigin]
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        AllowHeaders: [Authorization, Content-Type]
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPool}'
+              audience: [!Ref UserPoolClient]
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: lambda.handler
+      Runtime: nodejs22.x
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref Users
+          PROJECTS_TABLE: !Ref Projects
+          MEMBERS_TABLE: !Ref Members
+          TASKS_TABLE: !Ref Tasks
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query]
+              Resource:
+                - !GetAtt Users.Arn
+                - !Sub '${Users.Arn}/index/ByEmail'
+                - !GetAtt Projects.Arn
+                - !GetAtt Members.Arn
+                - !Sub '${Members.Arn}/index/ByUser'
+                - !GetAtt Tasks.Arn
+                - !Sub '${Tasks.Arn}/index/ByAssignee'
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource:
+                - !GetAtt Projects.Arn
+                - !GetAtt Members.Arn
+                - !GetAtt Tasks.Arn
+      Events:
+        GetRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        PostRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: POST
+            PayloadFormatVersion: '2.0'
+        PatchRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: PATCH
+            PayloadFormatVersion: '2.0'
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/lambda.ts]
+        Target: es2022
+        Minify: false
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ApiFunction}'
+      RetentionInDays: 14
+  Users:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: userId, AttributeType: S}
+        - {AttributeName: emailNormalized, AttributeType: S}
+      KeySchema:
+        - {AttributeName: userId, KeyType: HASH}
+      GlobalSecondaryIndexes:
+        - IndexName: ByEmail
+          Projection: {ProjectionType: ALL}
+          KeySchema:
+            - {AttributeName: emailNormalized, KeyType: HASH}
+  Projects:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: projectId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: projectId, KeyType: HASH}
+  Members:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: projectId, AttributeType: S}
+        - {AttributeName: userId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: projectId, KeyType: HASH}
+        - {AttributeName: userId, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: ByUser
+          Projection: {ProjectionType: ALL}
+          KeySchema:
+            - {AttributeName: userId, KeyType: HASH}
+            - {AttributeName: projectId, KeyType: RANGE}
+  Tasks:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: projectId, AttributeType: S}
+        - {AttributeName: taskId, AttributeType: S}
+        - {AttributeName: assigneeId, AttributeType: S}
+        - {AttributeName: dueSortKey, AttributeType: S}
+      KeySchema:
+        - {AttributeName: projectId, KeyType: HASH}
+        - {AttributeName: taskId, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: ByAssignee
+          Projection: {ProjectionType: ALL}
+          KeySchema:
+            - {AttributeName: assigneeId, KeyType: HASH}
+            - {AttributeName: dueSortKey, KeyType: RANGE}
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  UserPoolId:
+    Value: !Ref UserPool
+  ClientId:
+    Value: !Ref UserPoolClient
+  CognitoIssuer:
+    Value: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPool}'
+  CognitoDomain:
+    Value: !Sub 'https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com'
+  UsersTable:
+    Value: !Ref Users
