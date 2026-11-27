@@ -1,0 +1,1 @@
+{"name":"studyflow","private":true,"workspaces":["backend","frontend"],"scripts":{"demo:api":"npm run demo -w backend","demo:web":"npm run dev -w frontend","build":"npm run typecheck -w backend && npm run build -w frontend","test":"npm run test -w backend"}}

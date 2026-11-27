@@ -1,0 +1,22 @@
+{
+  "name": "studyflow-backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --import tsx src/server.ts",
+    "demo": "node --import tsx src/demo.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test src/api.test.ts",
+    "seed:users": "node --import tsx src/seed-users.ts"
+  },
+  "dependencies": {
+    "@google-cloud/firestore": "^7.11.0",
+    "firebase-admin": "^13.0.0",
+    "tsx": "^4.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}
